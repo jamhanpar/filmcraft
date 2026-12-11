@@ -119,6 +119,11 @@ pub const UI_COMMANDS: &[UiCommand] = &[
     uic!("view.magnification.800", "800%", ["View", "Magnification"], None),
     uic!("view.magnification.1600", "1600%", ["View", "Magnification"], None),
     uic!("view.showRulers", "Show Rulers", ["View"], None),
+    uic!("view.centerGrid", "Centering Grid", ["View"], None),
+    uic!("view.centerGrid.thirds", "Rule of Thirds", ["View", "Centering Grid Pattern"], None),
+    uic!("view.centerGrid.cross", "Centre Cross", ["View", "Centering Grid Pattern"], None),
+    uic!("view.centerGrid.goldenRatio", "Golden Ratio", ["View", "Centering Grid Pattern"], None),
+    uic!("view.centerGrid.diagonals", "Diagonals", ["View", "Centering Grid Pattern"], None),
     uic!("view.showGuides", "Show Guides", ["View"], None),
     uic!("view.lockGuides", "Lock Guides", ["View"], None),
     uic!("view.addGuide", "Add Guide…", ["View"], None),
@@ -687,6 +692,7 @@ fn route_command(
     pasted: Option<craft::ui::runtime::commands::ClipContent>,
 ) -> Result<Value, String> {
     app.ui.script.sync_project(&app.session.project_instance, &app.session.state.script_tabs);
+    app.ui.project_panel.sync_project(&app.session.project_instance);
     if let Some(command) = export_preview_command(app, id, &params) {
         return crate::panels::export_mode::preview_command(app, command, &params);
     }
@@ -891,8 +897,9 @@ fn route_command(
         // the engine's counters plus playback, frame workers and UI timings
         return Ok(crate::perf::stats(app));
     }
-    // Close Project's and Quit's Save Project prompts are confirmations: `engine.execute` still gets them
-    if let Some(r) = crate::panels::save_prompts::route(app, ctx, id, &params) {
+    // Close Project's and Quit's Save Project prompts are confirmations: `engine.execute` still gets them. New
+    // Project's and Demo Project's are only for the interface.
+    if let Some(r) = crate::panels::save_prompts::route(app, ctx, id, &params, menu) {
         return r;
     }
     if let Some(r) = crate::panels::menu_commands::route(app, ctx, id, &params, menu) {
