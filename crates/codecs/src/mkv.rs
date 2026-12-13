@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use filmcraft_color::{ColorInfo, Matrix, Transfer};
+use filmcraft_color::{ColorInfo, Transfer};
 use filmcraft_frame::{AudioBuffer, VideoFrame};
 use filmcraft_isobmff::{AvcConfig, CodecConfig, FourCc, HevcConfig, PcmConfig, SampleEntry, VpcConfig};
 use filmcraft_matroska::{Codec, MkvFile, TrackKind};
@@ -57,7 +57,7 @@ struct MkvAudio {
 pub struct MkvSource {
     info: MediaInfo,
     bytes: crate::Src,
-    file: MkvFile,
+    file: Arc<MkvFile>,
     vtrack: Option<usize>,
     /// Video codec as an ISO-BMFF sample entry (for the decoder factories).
     ventry: Option<SampleEntry>,
@@ -460,7 +460,8 @@ fn color_of(v: &filmcraft_matroska::VideoInfo, w: u32, h: u32, stream: Option<Co
         };
         ColorCodes::from_wide(code(col.primaries), code(col.transfer_characteristics), code(col.matrix_coefficients), range)
     });
-    let explicit = container.is_some_and(|c| Matrix::from_code(c.matrix).is_some() || Transfer::from_code(c.transfer).is_some() || c.full_range == Some(true));
+    let explicit = container
+        .is_some_and(|c| crate::stream_color::matrix_from_code(c.matrix).is_some() || Transfer::from_code(c.transfer).is_some() || c.full_range == Some(true));
     let sources: Vec<ColorCodes> = [container, stream].into_iter().flatten().collect();
     (crate::stream_color::resolve(w, h, &sources), crate::stream_color::assumed(&sources), explicit)
 }
@@ -589,6 +590,10 @@ impl MkvSource {
                 bitrate,
                 hdr: v.color.as_ref().and_then(hdr_metadata),
                 color_assumed: Some(assumed),
+                // the track played's own, not the first video track's: a file can declare video
+                // tracks that hold no blocks
+                dolby_vision: t.dolby_vision,
+                dolby_vision_switches: false,
             }
         });
         let audio_streams: Vec<AudioStreamInfo> = atracks.iter().filter_map(|&i| file.tracks.get(i)).filter_map(audio_info).collect();
@@ -622,13 +627,8 @@ impl MkvSource {
             let state = Mutex::new(AudioState { decoder: None, packets: HashMap::new(), order: Vec::new(), last_decoded: None, bytes: 0 });
             audios.push(MkvAudio { track: i, state, starts, preroll });
         }
-        // WebM transparency: VP8 / VP9 alpha in each block's BlockAdditional (ID 1)
-        let alpha = vtrack.and_then(|i| file.tracks.get(i)).filter(|t| {
-            matches!(t.codec, Codec::Vp8 | Codec::Vp9 { .. })
-                && t.video.as_ref().is_some_and(|v| v.alpha_mode != 0)
-                && t.samples.iter().any(|s| s.addition.is_some())
-        });
-        let alpha = alpha.map(|t| Arc::new(crate::webm_alpha::AlphaLayer::new(bytes.clone(), t.samples.iter().map(|s| (s.pts, s.addition)))));
+        let file = Arc::new(file);
+        let alpha = vtrack.and_then(|i| crate::webm_alpha::AlphaLayer::new(bytes.clone(), file.clone(), i)).map(Arc::new);
         let snap = vtrack.zip(info.video.as_ref()).is_some_and(|(i, v)| {
             let t = &file.tracks[i];
             let (n, d) = tb(t);
